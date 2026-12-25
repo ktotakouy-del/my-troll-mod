@@ -7,13 +7,16 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.game.ClientboundSetSubtitleTextPacket;
 import net.minecraft.network.protocol.game.ClientboundSetTitleTextPacket;
 import net.minecraft.network.protocol.game.ClientboundSetTitlesAnimationPacket;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
-import net.minecraft.world.entity.*;
+import net.minecraft.world.entity.Display;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.animal.Rabbit;
 import net.minecraft.world.entity.animal.Squid;
 import net.minecraft.world.entity.item.FallingBlockEntity;
@@ -34,13 +37,17 @@ import net.minecraftforge.eventbus.api.SubscribeEvent;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
 
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Random;
+import java.util.UUID;
 
 public class TrollRouletteEngine {
     private static final Random RAND = new Random();
     private static int autoTimer = 3600;
 
-    public static final String[] EVENT_NAMES = {
+    public static final String[] EVENT_NAMES = new String[]{
         "§cКазахстан угрожает вам бомбардировкой",
         "§5Разлом очка",
         "§4Беспилотная опасность",
@@ -53,143 +60,152 @@ public class TrollRouletteEngine {
         "§cМетеоритный дождь",
         "§3Зов Ктулху",
         "§aКибер-атака",
+        "§9Внезапный аквариум",
+        "§cАрмия кроликов-убийц",
+        "§6Тыквенное проклятие",
+        "§2Призыв Деда",
+        "§aПодарок от крипера",
+        "§dОбратная тяга",
+        "§fНевидимый пол",
+        "§5Пьяный мастер",
+        "§cЛожная смерть",
+        "§7Ливень из стрел",
+        "§eСмена гардероба",
+        "§4Внезапный Незер",
+        "§fСветошумовая граната"
+    };
+
+    private static final List<ActiveRoulette> ACTIVE_ROULETTES = new ArrayList<>();
+    private static final List<CustomEntityTask> ENTITY_TASKS = new ArrayList<>();
+
+    public static void sendTitle(ServerPlayer player, String title, String subtitle, int stay) {
+        player.connection.send(new ClientboundSetTitlesAnimationPacket(5, stay, 10));
+        player.connection.send(new ClientboundSetTitleTextPacket(Component.literal(title)));
+        player.connection.send(new ClientboundSetSubtitleTextPacket(Component.literal(subtitle)));
+    }
+
+    public static void startRoulette(ServerPlayer player, int forcedIndex) {
+        int chosen = forcedIndex >= 0 ? forcedIndex : RAND.nextInt(EVENT_NAMES.length);
+        ACTIVE_ROULETTES.add(new ActiveRoulette(player.getUUID(), chosen, 60));
+    }
+
+    @SubscribeEvent
+    public void onServerTick(TickEvent.ServerTickEvent event) {
+        if (event.phase != TickEvent.Phase.END || !MegaTrollMod.TROLL_ENABLED) return;
+
+        List<ServerPlayer> players = event.getServer().getPlayerList().getPlayers();
+        if (!players.isEmpty()) {
+            autoTimer--;
+            if (autoTimer <= 0) {
+                autoTimer = 2400 + RAND.nextInt(2400);
+                ServerPlayer victim = players.get(RAND.nextInt(players.size()));
+                startRoulette(victim, -1);
+            }
+        }
+
+        Iterator<ActiveRoulette> rIt = ACTIVE_ROULETTES.iterator();
+        while (rIt.hasNext()) {
+            ActiveRoulette r = rIt.next();
+            ServerPlayer p = event.getServer().getPlayerList().getPlayer(r.playerId);
+            if (p == null) {
+                rIt.remove();
+                continue;
+            }
+            r.ticksLeft--;
+            if (r.ticksLeft > 0 && r.ticksLeft % 4 == 0) {
+                String randomName = EVENT_NAMES[RAND.nextInt(EVENT_NAMES.length)];
+                sendTitle(p, "§6§l[ РУЛЕТКА ]", randomName, 10);
+                p.level().playSound(null, p.blockPosition(), SoundEvents.NOTE_BLOCK_HAT.value(), SoundSource.MASTER, 1.0f, 1.5f);
+            } else if (r.ticksLeft <= 0) {
+                sendTitle(p, EVENT_NAMES[r.finalIndex], "§7Удачи выжить...", 50);
+                p.level().playSound(null, p.blockPosition(), SoundEvents.PLAYER_LEVELUP, SoundSource.MASTER, 1.0f, 0.8f);
+                executeEvent(p, r.finalIndex);
+                rIt.remove();
+            }
+        }
+
+        Iterator<CustomEntityTask> tIt = ENTITY_TASKS.iterator();
+        while (tIt.hasNext()) {
+            if (!tIt.next().tick(event.getServer())) {
+                tIt.remove();
+            }
+        }
+    }
+
+    public static void executeEvent(ServerPlayer p, int id) {
+        ServerLevel level = p.serverLevel();
+        Vec3 pos = p.position();
+
+        switch (id) {
+            case 0 -> {
+                sendTitle(p, "§c§lКАЗАХСТАН УГРОЖАЕТ ВАМ БОМБАРДИРОВКОЙ", "§eУкройтесь немедленно!", 60);
+                level.playSound(null, p.blockPosition(), SoundEvents.RAID_HORN.value(), SoundSource.MASTER, 2.0f, 0.7f);
+                for (int i = -1; i <= 1; i++) {
+                    Display.BlockDisplay plane = new Display.BlockDisplay(EntityType.BLOCK_DISPLAY, level);
+                    plane.setBlockState(Blocks.IRON_BLOCK.defaultBlockState());
+                    plane.setTransformation(new Transformation(new Vector3f(-1.5f, 0, -2f), new Quaternionf(), new Vector3f(3f, 0.6f, 4f), new Quaternionf()));
+                    plane.setPos(pos.x + i * 6, pos.y + 22, pos.z - 25);
+                    level.addFreshEntity(plane);
+                    ENTITY_TASKS.add(new BomberPlaneTask(plane));
+                }
+            }
+            case 1 -> {
+                for (int i = 0; i < 3; i++) {
+                    Display.BlockDisplay hammer = new Display.BlockDisplay(EntityType.BLOCK_DISPLAY, level);
+                    hammer.setBlockState(Blocks.COBBLESTONE.defaultBlockState());
+                    hammer.setTransformation(new Transformation(new Vector3f(-0.4f, 0, -0.4f), new Quaternionf().rotateZ((float) Math.PI), new Vector3f(0.8f, 1.8f, 0.8f), new Quaternionf()));
+                    double angle = i * (Math.PI * 2 / 3);
+                    hammer.setPos(pos.x + Math.cos(angle) * 4, pos.y + 1.5, pos.z + Math.sin(angle) * 4);
+                    level.addFreshEntity(hammer);
+                    ENTITY_TASKS.add(new HammerTask(hammer, p.getUUID()));
+                }
+            }
+            case 2 -> {
+                sendTitle(p, "§4§lБЕСПИЛОТНАЯ ОПАСНОСТЬ", "§cВоздушная тревога!", 50);
+                for (int i = 0; i < 3; i++) {
+                    Display.BlockDisplay drone = new Display.BlockDisplay(EntityType.BLOCK_DISPLAY, level);
+                    drone.setBlockState(Blocks.ANVIL.defaultBlockState());
+                    drone.setTransformation(new Transformation(new Vector3f(-0.4f, 0, -0.4f), new Quaternionf(), new Vector3f(0.8f, 0.3f, 0.8f), new Quaternionf()));
+                    double angle = RAND.nextDouble() * Math.PI * 2;
+                    drone.setPos(pos.x + Math.cos(angle) * 16, pos.y + 6 + RAND.nextInt(4), pos.z + Math.sin(angle) * 16);
+                    level.addFreshEntity(drone);
+                    ENTITY_TASKS.add(new DroneTask(drone, p.getUUID()));
+                }
+            }
+            case 3 -> {
+                sendTitle(p, "§4§lРАКЕТНАЯ ОПАСНОСТЬ", "§eПрилёт через 3 секунды!", 50);
+                level.playSound(null, p.blockPosition(), SoundEvents.FIREWORK_ROCKET_LAUNCH, SoundSource.MASTER, 2.0f, 0.5f);
+                Display.BlockDisplay rocket = new Display.BlockDisplay(EntityType.BLOCK_DISPLAY, level);
+                rocket.setBlockState(Blocks.RED_CONCRETE.defaultBlockState());
+                rocket.setTransformation(new Transformation(new Vector3f(-0.35f, 0, -0.35f), new Quaternionf(), new Vector3f(0.7f, 3.0f, 0.7f), new Quaternionf()));
+                rocket.setPos(pos.x + 12, pos.y + 42, pos.z + 12);
+                level.addFreshEntity(rocket);
+                ENTITY_TASKS.add(new RocketTask(rocket, pos));
+            }
+            case 4 -> {
+                PrimedTnt tnt = new PrimedTnt(level, pos.x, pos.y + 3, pos.z, null);
+                tnt.setFuse(50);
+                level.addFreshEntity(tnt);
+            }
+            case 5 -> {
+                for (int i = 0; i < 8; i++) {
+                    BlockPos bp = p.blockPosition().offset(RAND.nextInt(5) - 2, 10 + i * 2, RAND.nextInt(5) - 2);
+                    FallingBlockEntity.fall(level, bp, Blocks.ANVIL.defaultBlockState());
+                }
+            }
+            case 6 -> {
+                for (int i = 0; i < 9; i++) {
+                    ItemStack stack = p.getInventory().getItem(i);
+                    if (!stack.isEmpty()) {
+                        p.drop(stack.copy(), true, false);
+                        p.getInventory().setItem(i, ItemStack.EMPTY);
+                    }
+                }
+            }
+            case 7 -> {
+                p.addEffect(new MobEffectInstance(MobEffects.LEVITATION, 45, 8));
+                p.addEffect(new MobEffectInstance(MobEffects.SLOW_FALLING, 140, 0));
 Используйте код с осторожностью.
-"§9Внезапный аквариум",
-"§cАрмия кроликов-убийц",
-"§6Тыквенное проклятие",
-"§2Призыв Деда",
-"§aПодарок от крипера",
-"§dОбратная тяга",
-"§fНевидимый пол",
-"§5Пьяный мастер",
-"§cЛожная смерть",
-"§7Ливень из стрел",
-"§eСмена гардероба",
-"§4Внезапный Незер",
-"§fСветошумовая граната"
-};
-private static final List ACTIVE_ROULETTES = new ArrayList<>();
-private static final List ENTITY_TASKS = new ArrayList<>();
-public static void sendTitle(ServerPlayer player, String title, String subtitle, int stay) {
-player.connection.send(new ClientboundSetTitlesAnimationPacket(5, stay, 10));
-player.connection.send(new ClientboundSetTitleTextPacket(Component.literal(title)));
-player.connection.send(new ClientboundSetSubtitleTextPacket(Component.literal(subtitle)));
-}
-public static void startRoulette(ServerPlayer player, int forcedIndex) {
-int chosen = forcedIndex >= 0 ? forcedIndex : RAND.nextInt(EVENT_NAMES.length);
-ACTIVE_ROULETTES.add(new ActiveRoulette(player.getUUID(), chosen, 60));
-}
-@SubscribeEvent
-public void onServerTick(TickEvent.ServerTickEvent event) {
-if (event.phase != TickEvent.Phase.END || !MegaTrollMod.TROLL_ENABLED) return;
-List players = event.getServer().getPlayerList().getPlayers();
-if (!players.isEmpty()) {
-autoTimer--;
-if (autoTimer <= 0) {
-autoTimer = 2400 + RAND.nextInt(2400);
-ServerPlayer victim = players.get(RAND.nextInt(players.size()));
-startRoulette(victim, -1);
-}
-}
-Iterator rIt = ACTIVE_ROULETTES.iterator();
-while (rIt.hasNext()) {
-ActiveRoulette r = rIt.next();
-ServerPlayer p = event.getServer().getPlayerList().getPlayer(r.playerId);
-if (p == null) {
-rIt.remove();
-continue;
-}
-r.ticksLeft--;
-if (r.ticksLeft > 0 && r.ticksLeft % 4 == 0) {
-String randomName = EVENT_NAMES[RAND.nextInt(EVENT_NAMES.length)];
-sendTitle(p, "§6§l[ РУЛЕТКА ]", randomName, 10);
-p.level().playSound(null, p.blockPosition(), SoundEvents.NOTE_BLOCK_HAT.value(), SoundSource.MASTER, 1.0f, 1.5f);
-} else if (r.ticksLeft <= 0) {
-sendTitle(p, EVENT_NAMES[r.finalIndex], "§7Удачи выжить...", 50);
-p.level().playSound(null, p.blockPosition(), SoundEvents.PLAYER_LEVELUP, SoundSource.MASTER, 1.0f, 0.8f);
-executeEvent(p, r.finalIndex);
-rIt.remove();
-}
-}
-Iterator tIt = ENTITY_TASKS.iterator();
-while (tIt.hasNext()) {
-if (!tIt.next().tick(event.getServer())) {
-tIt.remove();
-}
-}
-}
-public static void executeEvent(ServerPlayer p, int id) {
-ServerLevel level = p.serverLevel();
-Vec3 pos = p.position();
-switch (id) {
-case 0 -> {
-sendTitle(p, "§c§lКАЗАХСТАН УГРОЖАЕТ ВАМ БОМБАРДИРОВКОЙ", "§eУкройтесь немедленно!", 60);
-level.playSound(null, p.blockPosition(), SoundEvents.RAID_HORN.value(), SoundSource.MASTER, 2.0f, 0.7f);
-for (int i = -1; i <= 1; i++) {
-Display.BlockDisplay plane = new Display.BlockDisplay(EntityType.BLOCK_DISPLAY, level);
-plane.setBlockState(Blocks.IRON_BLOCK.defaultBlockState());
-plane.setTransformation(new Transformation(new Vector3f(-1.5f, 0, -2f), new Quaternionf(), new Vector3f(3f, 0.6f, 4f), new Quaternionf()));
-plane.setPos(pos.x + i * 6, pos.y + 22, pos.z - 25);
-level.addFreshEntity(plane);
-ENTITY_TASKS.add(new BomberPlaneTask(plane, p.getUUID()));
-}
-}
-case 1 -> {
-for (int i = 0; i < 3; i++) {
-Display.BlockDisplay hammer = new Display.BlockDisplay(EntityType.BLOCK_DISPLAY, level);
-hammer.setBlockState(Blocks.COBBLESTONE.defaultBlockState());
-hammer.setTransformation(new Transformation(new Vector3f(-0.4f, 0, -0.4f), new Quaternionf().rotateZ((float) Math.PI), new Vector3f(0.8f, 1.8f, 0.8f), new Quaternionf()));
-double angle = i * (Math.PI * 2 / 3);
-hammer.setPos(pos.x + Math.cos(angle) * 4, pos.y + 1.5, pos.z + Math.sin(angle) * 4);
-level.addFreshEntity(hammer);
-ENTITY_TASKS.add(new HammerTask(hammer, p.getUUID()));
-}
-}
-case 2 -> {
-sendTitle(p, "§4§lБЕСПИЛОТНАЯ ОПАСНОСТЬ", "§cВоздушная тревога!", 50);
-for (int i = 0; i < 3; i++) {
-Display.BlockDisplay drone = new Display.BlockDisplay(EntityType.BLOCK_DISPLAY, level);
-drone.setBlockState(Blocks.ANVIL.defaultBlockState());
-drone.setTransformation(new Transformation(new Vector3f(-0.4f, 0, -0.4f), new Quaternionf(), new Vector3f(0.8f, 0.3f, 0.8f), new Quaternionf()));
-double angle = RAND.nextDouble() * Math.PI * 2;
-drone.setPos(pos.x + Math.cos(angle) * 16, pos.y + 6 + RAND.nextInt(4), pos.z + Math.sin(angle) * 16);
-level.addFreshEntity(drone);
-ENTITY_TASKS.add(new DroneTask(drone, p.getUUID()));
-}
-}
-case 3 -> {
-sendTitle(p, "§4§lРАКЕТНАЯ ОПАСНОСТЬ", "§eПрилёт через 3 секунды!", 50);
-level.playSound(null, p.blockPosition(), SoundEvents.FIREWORK_ROCKET_LAUNCH, SoundSource.MASTER, 2.0f, 0.5f);
-Display.BlockDisplay rocket = new Display.BlockDisplay(EntityType.BLOCK_DISPLAY, level);
-rocket.setBlockState(Blocks.RED_CONCRETE.defaultBlockState());
-rocket.setTransformation(new Transformation(new Vector3f(-0.35f, 0, -0.35f), new Quaternionf(), new Vector3f(0.7f, 3.0f, 0.7f), new Quaternionf()));
-rocket.setPos(pos.x + 12, pos.y + 42, pos.z + 12);
-level.addFreshEntity(rocket);
-ENTITY_TASKS.add(new RocketTask(rocket, pos));
-}
-case 4 -> {
-PrimedTnt tnt = new PrimedTnt(level, pos.x, pos.y + 3, pos.z, null);
-tnt.setFuse(50);
-level.addFreshEntity(tnt);
-}
-case 5 -> {
-for (int i = 0; i < 8; i++) {
-BlockPos bp = p.blockPosition().offset(RAND.nextInt(5) - 2, 10 + i * 2, RAND.nextInt(5) - 2);
-FallingBlockEntity.fall(level, bp, Blocks.ANVIL.defaultBlockState());
-}
-}
-case 6 -> {
-for (int i = 0; i < 9; i++) {
-ItemStack stack = p.getInventory().getItem(i);
-if (!stack.isEmpty()) {
-p.drop(stack.copy(), true, false);
-p.getInventory().setItem(i, ItemStack.EMPTY);
-}
-}
-}
-case 7 -> {
-p.addEffect(new MobEffectInstance(MobEffects.LEVITATION, 45, 8));
-p.addEffect(new MobEffectInstance(MobEffects.SLOW_FALLING, 140, 0));
 }
 case 8 -> {
 BlockPos base = p.blockPosition();
@@ -232,8 +248,11 @@ for (int y = 0; y <= 2; y++) {
 for (int z = -1; z <= 1; z++) {
 BlockPos bp = base.offset(x, y, z);
 if (level.getBlockState(bp).isAir()) {
-if (x == 0 && z == 0 && y < 2) level.setBlock(bp, Blocks.WATER.defaultBlockState(), 3);
-else level.setBlock(bp, Blocks.GLASS.defaultBlockState(), 3);
+if (x == 0 && z == 0 && y < 2) {
+level.setBlock(bp, Blocks.WATER.defaultBlockState(), 3);
+} else {
+level.setBlock(bp, Blocks.GLASS.defaultBlockState(), 3);
+}
 }
 }
 }
@@ -299,7 +318,8 @@ level.addFreshEntity(arrow);
 }
 }
 case 22 -> {
-for (EquipmentSlot slot : new EquipmentSlot[]{EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET}) {
+EquipmentSlot[] slots = new EquipmentSlot[]{EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET};
+for (EquipmentSlot slot : slots) {
 ItemStack armor = p.getItemBySlot(slot);
 if (!armor.isEmpty()) {
 p.drop(armor, true);
@@ -332,18 +352,16 @@ this.ticksLeft = ticksLeft;
 }
 }
 private interface CustomEntityTask {
-boolean tick(net.minecraft.server.MinecraftServer server);
+boolean tick(MinecraftServer server);
 }
 private static class BomberPlaneTask implements CustomEntityTask {
 Display.BlockDisplay plane;
-UUID targetId;
 int ticks = 0;
-BomberPlaneTask(Display.BlockDisplay plane, UUID targetId) {
+BomberPlaneTask(Display.BlockDisplay plane) {
 this.plane = plane;
-this.targetId = targetId;
 }
 @Override
-public boolean tick(net.minecraft.server.MinecraftServer server) {
+public boolean tick(MinecraftServer server) {
 if (!plane.isAlive() || ticks++ > 100) {
 plane.discard();
 return false;
@@ -369,7 +387,7 @@ this.hammer = hammer;
 this.targetId = targetId;
 }
 @Override
-public boolean tick(net.minecraft.server.MinecraftServer server) {
+public boolean tick(MinecraftServer server) {
 ServerPlayer p = server.getPlayerList().getPlayer(targetId);
 if (!hammer.isAlive() || p == null || ticks++ > 220) {
 hammer.discard();
@@ -399,7 +417,7 @@ this.drone = drone;
 this.targetId = targetId;
 }
 @Override
-public boolean tick(net.minecraft.server.MinecraftServer server) {
+public boolean tick(MinecraftServer server) {
 ServerPlayer p = server.getPlayerList().getPlayer(targetId);
 if (!drone.isAlive() || p == null || ticks++ > 120) {
 if (drone.isAlive()) {
@@ -431,7 +449,7 @@ this.rocket = rocket;
 this.target = target;
 }
 @Override
-public boolean tick(net.minecraft.server.MinecraftServer server) {
+public boolean tick(MinecraftServer server) {
 if (!rocket.isAlive() || ticks++ > 65) {
 if (rocket.isAlive()) {
 rocket.level().explode(null, target.x, target.y, target.z, 3.5f, Level.ExplosionInteraction.TNT);
@@ -460,7 +478,7 @@ FakeCreeperTask(Creeper creeper) {
 this.creeper = creeper;
 }
 @Override
-public boolean tick(net.minecraft.server.MinecraftServer server) {
+public boolean tick(MinecraftServer server) {
 if (!creeper.isAlive()) return false;
 if (ticks++ >= 24) {
 if (creeper.level() instanceof ServerLevel sl) {
