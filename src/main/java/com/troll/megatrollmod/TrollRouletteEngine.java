@@ -217,7 +217,6 @@ public class TrollRouletteEngine {
                 }
                 FallingBlockEntity.fall(level, base.above(8), Blocks.ANVIL.defaultBlockState());
             }
-Используйте код с осторожностью.
 case 9 -> {
 for (int i = 0; i < 5; i++) {
 LargeFireball fb = new LargeFireball(level, p, 0, -1.2, 0, 2);
