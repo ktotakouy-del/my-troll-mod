@@ -83,7 +83,7 @@ public class TrollRouletteEngine {
         tag.put("BlockState", NbtUtils.writeBlockState(state));
         tag.putInt("Time", 1);
         tag.putBoolean("DropItem", false);
-        fbe.readAdditionalSaveData(tag);
+        fbe.load(tag);
         fbe.setNoGravity(true);
         fbe.setPos(x, y, z);
         level.addFreshEntity(fbe);
