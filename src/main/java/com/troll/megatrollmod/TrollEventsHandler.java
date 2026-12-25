@@ -205,7 +205,6 @@ public class TrollEventsHandler {
                 int dz = dzArr[idx];
                 int airBridgeLen = 0;
                 for (int step = 1; step <= 3; step++) {
-Используйте код с осторожностью.
 BlockPos check = pos.offset(dx * step, 0, dz * step);
 if (!level.getBlockState(check).isAir() && level.getBlockState(check.below()).isAir()) {
 airBridgeLen++;
