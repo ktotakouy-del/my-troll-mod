@@ -205,7 +205,6 @@ public class TrollRouletteEngine {
             case 7 -> {
                 p.addEffect(new MobEffectInstance(MobEffects.LEVITATION, 45, 8));
                 p.addEffect(new MobEffectInstance(MobEffects.SLOW_FALLING, 140, 0));
-Используйте код с осторожностью.
 }
 case 8 -> {
 BlockPos base = p.blockPosition();
